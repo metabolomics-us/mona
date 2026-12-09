@@ -537,7 +537,9 @@
                         <configuration>
                             <imageName>${docker.registry}/${docker.imageName}</imageName>
                             <baseImage>${docker.baseImage}</baseImage>
-                            <entryPoint>["java","${docker.jvm}", "-jar", "/${project.build.finalName}.jar"]</entryPoint>
+                            <!-- Runs the -exec jar where it was copied. The compose files override this with "-jar *.jar",
+                                 which matches it too. The jar used to be renamed with a RUN mv, which stored it twice -->
+                            <entryPoint>["java","${docker.jvm}", "-jar", "/${project.build.finalName}-exec.jar"]</entryPoint>
                             <exposes>
                                 <expose>${docker.expose}</expose>
                             </exposes>
@@ -560,7 +562,6 @@
                             </imageTags>
 
                             <runs>
-                                <run>mv /${project.build.finalName}-exec.jar /${project.build.finalName}.jar</run>
                                 <run>chmod 777 /wait-for-it.sh</run>
                             </runs>
                         </configuration>

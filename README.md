@@ -12,8 +12,7 @@ The MoNA website can be found at https://mona.fiehnlab.ucdavis.edu/ or https://m
 4. [Running Tests](#running-tests)
 5. [Building Docker Images](#building-docker-images)
 6. [Production Deployment](#production-deployment)
-7. [Deploying to Gose Repository](#deploying-to-gose-repository)
-8. [Development Notes](#development-notes)
+7. [Development Notes](#development-notes)
 
 ---
 
@@ -173,7 +172,6 @@ Select the module to build using the folder dropdown in IntelliJ's Maven build w
 | Command | What it does |
 |---|---|
 | `mvn clean install` | Builds a local Docker image tagged `test` (configurable via `<docker.tag>` in root `pom.xml`); also builds with `latest` and version tags |
-| `./push_to_ecr.sh` | Pushes the production images to ECR |
 | `docker push <image_name>:<tag>` | Pushes a single image to ECR |
 
 Ensure you have logged in to the AWS CLI before pushing to ECR.
@@ -184,35 +182,22 @@ Ensure you have logged in to the AWS CLI before pushing to ECR.
 
 MoNA's production instance is hosted on the Gose server using Docker Compose. Ask a team member for access to Gose.
 
-There is a maintenance mode available that can be triggered manually via `./scripts/maintenance.sh`. Maintenance mode is enabled automatically by the nginx container when the proxy service is unreachable.
+There is a maintenance mode available that can be triggered manually via `./scripts/maintenance_mode.sh on|off|status` (run on Gose). Maintenance mode is enabled automatically by the nginx container when the proxy service is unreachable.
 
-Ensure your AWS credentials and GitHub PAT are set up on Gose before proceeding (details on YouTrack).
+### Deploying with `prod_deploy.sh`
+
+`./scripts/prod_deploy.sh` builds every module from your committed `HEAD` in one Maven run, pushes all 12 service images as `:<commit sha>` and `:prod`, then SSHs to Gose and runs `scripts/prod_pull_restart_images.sh`, which pulls and restarts them with `up -d --no-deps`. Postgres, RabbitMQ and nginx keep running, unlike a full `down`/`up`.
 
 ```bash
-# Find where the docker compose file is located
-docker compose ls
-
-# Navigate to that directory, then pull the newest images from ECR
-docker compose -f docker-compose-prod.yml pull
-
-# Bring down the application
-docker compose -f docker-compose-prod.yml down
-
-# Bring the application back up
-docker compose -f docker-compose-prod.yml up -d
+./scripts/prod_deploy.sh --dry-run          # build plan + read-only check of Gose (ssh, env file, compose file)
+./scripts/prod_deploy.sh                    # build, push, restart all services at this commit
+./scripts/prod_deploy.sh --rollback <sha>   # point :prod back at an earlier deploy's images
+./scripts/prod_deploy.sh proxy              # partial deploy, only for self-contained changes (warns)
 ```
 
-> Pulling new images does not affect the current deployment — changes only take effect after `up -d`.
+All services ship at the same commit by default because they share `core/domain` and the RabbitMQ event formats, so a partial deploy can leave prod running two versions of the same message. Name services only for a change known to be self-contained, such as a frontend-only fix in `proxy`.
 
----
-
-## Deploying to Gose Repository
-
-This deploys compiled JARs to the internal Nexus/Maven repository
-
-**Maven profiles required:** `nexus`, `scala`, `scala-test`
-
-Ensure you have the proper `settings.xml` stored at `~/.m2/` or selected in IntelliJ, then run `mvn clean deploy` on each service.
+It refuses to run with uncommitted changes (a dry run only warns), warns when `HEAD` is not on `origin/master`, and asks for confirmation (`--yes` skips it). Service names are the same keys `dev_redeploy.sh` uses.
 
 ---
 

@@ -2,7 +2,7 @@
 # Rebuild and redeploy one or more MoNA services locally
 #
 # Usage:
-#   ./build_and_deploy.sh <service> [service2 ...]
+#   ./dev_redeploy.sh <service> [service2 ...]
 #
 # Services:
 #   persistence     backend/core/rest/persistence-server
@@ -26,11 +26,11 @@
 #   --no-deploy, -nd  Build (and tag) images but skip redeploying containers
 #
 # Examples:
-#   ./build_and_deploy.sh persistence
-#   ./build_and_deploy.sh persistence auth
-#   ./build_and_deploy.sh --dry-run persistence auth
-#   ./build_and_deploy.sh --tag prod,local persistence
-#   ./build_and_deploy.sh --no-deploy persistence
+#   ./dev_redeploy.sh persistence
+#   ./dev_redeploy.sh persistence auth
+#   ./dev_redeploy.sh --dry-run persistence auth
+#   ./dev_redeploy.sh --tag prod,local persistence
+#   ./dev_redeploy.sh --no-deploy persistence
 
 set -euo pipefail
 
@@ -54,52 +54,7 @@ COMPOSE_FILE="$BACKEND_ROOT/docker-compose-dev.yml"
 DOCKER_TAG="dev"
 MVN_PROFILES="nexus,scala"
 
-declare -A MODULE_PATHS=(
-  [persistence]="core/rest/persistence-server"
-  [auth]="core/rest/auth-server"
-  [proxy]="app/server/proxy"
-  [discovery]="core/discovery"
-  [config]="core/config"
-  [bootstrap]="core/bootstrap"
-  [webhooks]="services/webhooks-server"
-  [statistics]="services/statistics-server"
-  [similarity]="services/similarity"
-  [downloader]="services/download-scheduler"
-  [curation-runner]="services/curation-runner"
-  [curation-scheduler]="services/curation-scheduler"
-)
-
-# Docker image names: public.ecr.aws/fiehnlab/mona-{artifactId}:dev
-declare -A IMAGE_NAMES=(
-  [persistence]="public.ecr.aws/fiehnlab/mona-persistence-server"
-  [auth]="public.ecr.aws/fiehnlab/mona-auth-server"
-  [proxy]="public.ecr.aws/fiehnlab/mona-proxy"
-  [discovery]="public.ecr.aws/fiehnlab/mona-discovery"
-  [config]="public.ecr.aws/fiehnlab/mona-config"
-  [bootstrap]="public.ecr.aws/fiehnlab/mona-bootstrap"
-  [webhooks]="public.ecr.aws/fiehnlab/mona-webhooks-server"
-  [statistics]="public.ecr.aws/fiehnlab/mona-statistics-server"
-  [similarity]="public.ecr.aws/fiehnlab/mona-similarity"
-  [downloader]="public.ecr.aws/fiehnlab/mona-download-scheduler"
-  [curation-runner]="public.ecr.aws/fiehnlab/mona-curation-runner"
-  [curation-scheduler]="public.ecr.aws/fiehnlab/mona-curation-scheduler"
-)
-
-# Compose service names (mostly match, but a few differ)
-declare -A COMPOSE_NAMES=(
-  [persistence]="persistence"
-  [auth]="auth"
-  [proxy]="proxy"
-  [discovery]="discovery"
-  [config]="config-server"
-  [bootstrap]="bootstrap"
-  [webhooks]="webhooks"
-  [statistics]="statistics"
-  [similarity]="similarity"
-  [downloader]="downloader"
-  [curation-runner]="curationRunner"
-  [curation-scheduler]="curationScheduler"
-)
+source "$REPO_ROOT/scripts/services.sh"
 
 # ─── Banner helpers ────────────────────────────────────────────────────────────
 

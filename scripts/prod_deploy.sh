@@ -1,0 +1,274 @@
+#!/usr/bin/env bash
+# Build, push and deploy MoNA services to production on gose
+#
+# Usage:
+#   ./prod_deploy.sh [options]                          deploy ALL services at the current commit (default)
+#   ./prod_deploy.sh [options] <service> [service2 ...]  deploy only these (targeted restart, see below)
+#
+# Services use the keys from services.sh (persistence, proxy, curation-runner, ...)
+#
+# By default every service ships at the same commit. Services share core/domain and the RabbitMQ event
+# formats, so deploying a subset can leave prod running two versions of the same message format. Naming
+# services is for a targeted restart that is known to be self-contained (e.g. a proxy-only frontend fix)
+#
+# Steps:
+#   1. build    one Maven run over ALL service modules plus their core dependencies (-am), images tagged
+#               :<sha>. Every module is compiled once from this commit, so a core change can never ship
+#               as a stale jar from ~/.m2
+#   2. push     push :<sha> for every deployed service first, then move :prod
+#   3. deploy   ssh to gose and run scripts/prod_pull_restart_images.sh there with the same services
+#
+# Options:
+#   --dry-run, -d         Show the build command and run prod_pull_restart_images.sh --dry-run on gose, which checks ssh,
+#                         the env file and the compose file without pulling or restarting anything
+#   --rollback, -r SHA    Skip the build, point :prod back at the existing :SHA images and deploy them
+#   --yes, -y             Skip the confirmation prompt (required when there is no terminal)
+#   --clean, -c           Run mvn clean before install (forces a full recompile)
+#
+# Examples:
+#   ./prod_deploy.sh --dry-run
+#   ./prod_deploy.sh
+#   ./prod_deploy.sh --rollback 1a2b3c4d5e6f
+#   ./prod_deploy.sh proxy
+
+set -euo pipefail
+
+# ─── Settings ─────────────────────────────────────────────────────────────────
+
+# ssh destination for gose, a Host alias from ~/.ssh/config works
+GOSE_HOST="${GOSE_HOST:-gose}"
+GOSE_REPO_DIR="${GOSE_REPO_DIR:-/home/jvogel/mona}"
+
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# JDK 17 location. Scala 2.13.6 cannot build its compiler bridge on Java 21+, so it must be a 17. The
+# default is the Ubuntu path; a CI agent or another machine sets MONA_JAVA_HOME to wherever its JDK 17 is.
+# A dedicated variable, since a JAVA_HOME already in the environment is often a newer JDK
+export JAVA_HOME="${MONA_JAVA_HOME:-/usr/lib/jvm/java-1.17.0-openjdk-amd64}"
+export PATH="$JAVA_HOME/bin:$PATH"
+MVN_PROFILES="nexus,scala"
+
+# Optional Maven settings file (Nexus mirror, profile and server logins). Unset uses ~/.m2/settings.xml.
+# CI writes its settings secret to a file and points this at it
+MAVEN_SETTINGS="${MAVEN_SETTINGS:-}"
+
+source "$REPO_ROOT/scripts/services.sh"
+
+die() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+step() {
+  echo ""
+  echo "=== $*"
+}
+
+# ─── Arguments ────────────────────────────────────────────────────────────────
+
+DRY_RUN=false
+ASSUME_YES=false
+ROLLBACK_SHA=""
+CLEAN=false
+SERVICES=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run|-d)
+      DRY_RUN=true
+      shift
+      ;;
+    --yes|-y)
+      ASSUME_YES=true
+      shift
+      ;;
+    --rollback|-r)
+      [[ $# -ge 2 ]] || die "$1 requires a commit sha"
+      ROLLBACK_SHA="$2"
+      shift 2
+      ;;
+    --clean|-c)
+      CLEAN=true
+      shift
+      ;;
+    all)
+      mapfile -t SERVICES < <(printf '%s\n' "${!IMAGE_NAMES[@]}" | sort)
+      shift
+      ;;
+    -*)
+      die "unknown option '$1'"
+      ;;
+    *)
+      [[ -n "${IMAGE_NAMES[$1]+_}" ]] || die "unknown service '$1' (known: $(printf '%s\n' "${!IMAGE_NAMES[@]}" | sort | tr '\n' ' '))"
+      SERVICES+=("$1")
+      shift
+      ;;
+  esac
+done
+
+ALL_SERVICES=()
+mapfile -t ALL_SERVICES < <(printf '%s\n' "${!IMAGE_NAMES[@]}" | sort)
+
+# No services named means the full set
+if [[ ${#SERVICES[@]} -eq 0 ]]; then
+  SERVICES=("${ALL_SERVICES[@]}")
+fi
+mapfile -t SERVICES < <(printf '%s\n' "${SERVICES[@]}" | sort -u)
+PARTIAL=false
+[[ ${#SERVICES[@]} -lt ${#ALL_SERVICES[@]} ]] && PARTIAL=true
+
+[[ -n "$GOSE_REPO_DIR" ]] || die "GOSE_REPO_DIR is not set. Set it at the top of $0 or export it (the mona checkout path on gose)"
+
+# ─── Which images ─────────────────────────────────────────────────────────────
+
+if [[ -n "$ROLLBACK_SHA" ]]; then
+  [[ "$ROLLBACK_SHA" =~ ^[0-9a-f]{7,40}$ ]] || die "rollback sha '$ROLLBACK_SHA' is not a hex commit id"
+  TAG="$ROLLBACK_SHA"
+else
+  TAG="$(git -C "$REPO_ROOT" rev-parse --short=12 HEAD)"
+fi
+
+BRANCH="$(git -C "$REPO_ROOT" rev-parse --abbrev-ref HEAD)"
+WARNINGS=()
+if [[ "$PARTIAL" == true ]]; then
+  WARNINGS+=("partial deploy: the other services keep their current :prod, which may be a different commit")
+fi
+if [[ -z "$ROLLBACK_SHA" ]]; then
+  # The image tag must describe exactly what was built, so a real deploy refuses uncommitted changes to
+  # tracked files. A dry run only warns, so a deploy can be previewed before committing
+  if ! git -C "$REPO_ROOT" diff --quiet HEAD --; then
+    [[ "$DRY_RUN" == true ]] || die "working tree has uncommitted changes. Commit or stash them so the :<sha> tag matches the deployed code"
+    WARNINGS+=("working tree has uncommitted changes, a real deploy would refuse to run")
+  fi
+  [[ "$BRANCH" == "master" ]] || WARNINGS+=("current branch is '$BRANCH', not master")
+  if ! git -C "$REPO_ROOT" merge-base --is-ancestor HEAD origin/master 2>/dev/null; then
+    WARNINGS+=("HEAD is not on origin/master (as of your last fetch)")
+  fi
+fi
+
+# Every service module in one reactor build, -am adds the core modules they depend on
+ALL_MODULES="$(printf '%s\n' "${MODULE_PATHS[@]}" | sort | paste -sd,)"
+MVN_GOALS=(install)
+[[ "$CLEAN" == true ]] && MVN_GOALS=(clean install)
+
+MVN_SETTINGS_ARGS=()
+if [[ -n "$MAVEN_SETTINGS" ]]; then
+  [[ -r "$MAVEN_SETTINGS" ]] || die "MAVEN_SETTINGS file is not readable: $MAVEN_SETTINGS"
+  MVN_SETTINGS_ARGS=(-s "$MAVEN_SETTINGS")
+fi
+
+# Only a build needs the JDK, a rollback just retags images
+if [[ -z "$ROLLBACK_SHA" ]]; then
+  [[ -x "$JAVA_HOME/bin/java" ]] || die "no java at $JAVA_HOME, set MONA_JAVA_HOME to a JDK 17"
+  java_version="$("$JAVA_HOME/bin/java" -version 2>&1 | head -1)"
+  jdk17_pattern='"17[."]'
+  [[ "$java_version" =~ $jdk17_pattern ]] || die "JDK 17 required (Scala 2.13.6), $JAVA_HOME has: $java_version"
+fi
+
+MVN_CMD=(mvn "${MVN_SETTINGS_ARGS[@]}" "${MVN_GOALS[@]}" -P "$MVN_PROFILES" -DskipTests -Ddocker.tag="$TAG" -pl "$ALL_MODULES" -am -f "$REPO_ROOT/backend/pom.xml")
+
+REMOTE_SCRIPT="$GOSE_REPO_DIR/scripts/prod_pull_restart_images.sh"
+
+remote_deploy() {
+  # Service keys are validated against services.sh above, only the path needs quoting
+  ssh "$GOSE_HOST" "$(printf '%q' "$REMOTE_SCRIPT") $* ${SERVICES[*]}"
+}
+
+# ─── Plan and confirmation ────────────────────────────────────────────────────
+
+echo "MoNA production deploy"
+if [[ "$PARTIAL" == true ]]; then
+  echo "  services: ${SERVICES[*]} (${#SERVICES[@]} of ${#ALL_SERVICES[@]})"
+else
+  echo "  services: all ${#ALL_SERVICES[@]} (${SERVICES[*]})"
+fi
+if [[ -n "$ROLLBACK_SHA" ]]; then
+  echo "  mode:     rollback, :prod moves back to the existing :$TAG images (no build)"
+else
+  echo "  mode:     build $TAG ($BRANCH), push :$TAG and :prod"
+fi
+echo "  target:   $GOSE_HOST:$GOSE_REPO_DIR"
+for warning in "${WARNINGS[@]}"; do
+  echo "  WARNING:  $warning"
+done
+
+if [[ "$DRY_RUN" == true ]]; then
+  if [[ -z "$ROLLBACK_SHA" ]]; then
+    step "Build plan (all modules, one Maven run)"
+    echo "  $(printf '%q ' "${MVN_CMD[@]}")"
+  fi
+  step "Push plan"
+  for svc in "${SERVICES[@]}"; do
+    if [[ -n "$ROLLBACK_SHA" ]]; then
+      echo "  ${IMAGE_NAMES[$svc]}:$TAG -> :prod"
+    else
+      echo "  ${IMAGE_NAMES[$svc]}:$TAG and :prod"
+    fi
+  done
+  step "Checking gose (read only)"
+  remote_deploy --dry-run
+  exit 0
+fi
+
+if [[ "$ASSUME_YES" != true ]]; then
+  [[ -t 0 ]] || die "no terminal to confirm on, pass --yes to deploy non-interactively"
+  echo ""
+  read -rp "Build, push :prod and restart these services in PRODUCTION? [y/N] " confirm
+  [[ "$confirm" =~ ^[Yy]$ ]] || { echo "Aborted"; exit 1; }
+fi
+
+start=$SECONDS
+
+# ─── Build ────────────────────────────────────────────────────────────────────
+
+if [[ -z "$ROLLBACK_SHA" ]]; then
+  step "Building all modules at $TAG"
+  "${MVN_CMD[@]}" || die "Maven build failed, nothing has been pushed"
+
+  # Every deployed service (all of them unless services were named) moves to :prod. With named services,
+  # the other freshly built :<sha> images stay local
+  for svc in "${SERVICES[@]}"; do
+    docker image inspect "${IMAGE_NAMES[$svc]}:$TAG" >/dev/null 2>&1 \
+      || die "image ${IMAGE_NAMES[$svc]}:$TAG was not built, nothing has been pushed"
+    docker tag "${IMAGE_NAMES[$svc]}:$TAG" "${IMAGE_NAMES[$svc]}:prod"
+  done
+fi
+
+# ─── Push ─────────────────────────────────────────────────────────────────────
+
+step "Logging in to public.ecr.aws/fiehnlab"
+aws ecr-public get-login-password --region us-east-1 \
+  | docker login --username AWS --password-stdin public.ecr.aws/fiehnlab \
+  || die "ECR login failed, nothing has been pushed"
+
+if [[ -n "$ROLLBACK_SHA" ]]; then
+  step "Pointing :prod at :$TAG"
+  for svc in "${SERVICES[@]}"; do
+    docker pull "${IMAGE_NAMES[$svc]}:$TAG" || die "no image ${IMAGE_NAMES[$svc]}:$TAG in ECR"
+    docker tag "${IMAGE_NAMES[$svc]}:$TAG" "${IMAGE_NAMES[$svc]}:prod"
+  done
+else
+  # Every :sha first, so a failure here leaves :prod untouched for all services
+  step "Pushing :$TAG"
+  for svc in "${SERVICES[@]}"; do
+    docker push "${IMAGE_NAMES[$svc]}:$TAG"
+  done
+fi
+
+step "Pushing :prod"
+for svc in "${SERVICES[@]}"; do
+  docker push "${IMAGE_NAMES[$svc]}:prod"
+done
+
+# ─── Deploy ───────────────────────────────────────────────────────────────────
+
+step "Deploying on $GOSE_HOST"
+remote_deploy
+
+echo ""
+echo "Deployed ${SERVICES[*]} at :$TAG in $(( (SECONDS - start) / 60 ))m $(( (SECONDS - start) % 60 ))s"
+if [[ "$PARTIAL" == true ]]; then
+  echo "Roll back with: $0 --rollback <previous sha> ${SERVICES[*]}"
+else
+  echo "Roll back with: $0 --rollback <previous sha>"
+fi
