@@ -48,9 +48,10 @@ export JAVA_HOME="${MONA_JAVA_HOME:-/usr/lib/jvm/java-1.17.0-openjdk-amd64}"
 export PATH="$JAVA_HOME/bin:$PATH"
 MVN_PROFILES="nexus,scala"
 
-# Optional Maven settings file (Nexus mirror, profile and server logins). Unset uses ~/.m2/settings.xml.
-# CI writes its settings secret to a file and points this at it
-MAVEN_SETTINGS="${MAVEN_SETTINGS:-}"
+# Maven settings file, passed as mvn -s. Defaults to the committed, credential-free copy so local and CI
+# builds resolve dependencies identically. Set it to another path to override, or to an empty string to
+# fall back to ~/.m2/settings.xml
+MAVEN_SETTINGS="${MAVEN_SETTINGS-$REPO_ROOT/ops/ci/maven-settings.xml}"
 
 source "$REPO_ROOT/scripts/services.sh"
 
