@@ -173,7 +173,6 @@ Select the module to build using the folder dropdown in IntelliJ's Maven build w
 | Command | What it does |
 |---|---|
 | `mvn clean install` | Builds a local Docker image tagged `test` (configurable via `<docker.tag>` in root `pom.xml`); also builds with `latest` and version tags |
-| `./push_to_ecr.sh` | Pushes the production images to ECR |
 | `docker push <image_name>:<tag>` | Pushes a single image to ECR |
 
 Ensure you have logged in to the AWS CLI before pushing to ECR.
@@ -200,26 +199,6 @@ There is a maintenance mode available that can be triggered manually via `./scri
 All services ship at the same commit by default because they share `core/domain` and the RabbitMQ event formats, so a partial deploy can leave prod running two versions of the same message. Name services only for a change known to be self-contained, such as a frontend-only fix in `proxy`.
 
 It refuses to run with uncommitted changes (a dry run only warns), warns when `HEAD` is not on `origin/master`, and asks for confirmation (`--yes` skips it). Service names are the same keys `build_and_deploy.sh` uses.
-
-### Deploying manually
-
-Ensure your AWS credentials and GitHub PAT are set up on Gose before proceeding (details on YouTrack).
-
-```bash
-# Find where the docker compose file is located
-docker compose ls
-
-# Navigate to that directory, then pull the newest images from ECR
-docker compose -f docker-compose-prod.yml pull
-
-# Bring down the application
-docker compose -f docker-compose-prod.yml down
-
-# Bring the application back up
-docker compose -f docker-compose-prod.yml up -d
-```
-
-> Pulling new images does not affect the current deployment — changes only take effect after `up -d`.
 
 ---
 
