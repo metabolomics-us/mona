@@ -7,7 +7,6 @@ import edu.ucdavis.fiehnlab.mona.backend.core.domain.HelperTypes.{LoginInfo, Wra
 import edu.ucdavis.fiehnlab.mona.backend.core.domain.service.LoginService
 import edu.ucdavis.fiehnlab.mona.backend.core.persistence.postgresql.service.SpectrumPersistenceService
 import org.springframework.beans.factory.annotation.{Autowired, Qualifier}
-import org.springframework.data.domain.{PageRequest, Sort}
 import org.springframework.http.{HttpHeaders, HttpStatus, ResponseEntity}
 import org.springframework.scheduling.annotation.{Async, AsyncResult}
 import org.springframework.web.bind.annotation._
@@ -139,10 +138,10 @@ class SpectrumRestController extends LazyLogging {
       val effectivePage: Int = if (page != null) page.toInt else 0
 
       if (size != null) {
-        val content = spectrumPersistenceService.findAll(query.string, PageRequest.of(effectivePage, size.toInt)).getContent.asScala
+        val content = spectrumPersistenceService.findSlice(query.string, effectivePage, size.toInt, false).asScala
         new AsyncResult[ResponseEntity[Iterable[Spectrum]]](new ResponseEntity(content, HttpStatus.OK))
       } else {
-        val content = spectrumPersistenceService.findAll(query.string, PageRequest.of(effectivePage, maxPageSize)).getContent.asScala
+        val content = spectrumPersistenceService.findSlice(query.string, effectivePage, maxPageSize, false).asScala
         new AsyncResult[ResponseEntity[Iterable[Spectrum]]](
           new ResponseEntity(content, defaultedPageHeaders(effectivePage, content.size), HttpStatus.OK)
         )
@@ -225,7 +224,7 @@ class SpectrumRestController extends LazyLogging {
 
       new AsyncResult[Long](spectrumPersistenceService.count(queryString))
     } else {
-      new AsyncResult[Long](spectrumPersistenceService.count())
+      new AsyncResult[Long](spectrumPersistenceService.cachedCount())
     }
   }
 
@@ -303,10 +302,10 @@ class SpectrumRestController extends LazyLogging {
       val effectivePage: Int = if (page != null) page.toInt else 0
 
       if (size != null) {
-        val data = spectrumPersistenceService.findAll(PageRequest.of(effectivePage, size.toInt, Sort.Direction.ASC, "id")).getContent.asScala
+        val data = spectrumPersistenceService.findSlice(null, effectivePage, size.toInt, true).asScala
         new AsyncResult[ResponseEntity[Iterable[Spectrum]]](new ResponseEntity(data, HttpStatus.OK))
       } else {
-        val data = spectrumPersistenceService.findAll(PageRequest.of(effectivePage, maxPageSize, Sort.Direction.ASC, "id")).getContent.asScala
+        val data = spectrumPersistenceService.findSlice(null, effectivePage, maxPageSize, true).asScala
         new AsyncResult[ResponseEntity[Iterable[Spectrum]]](
           new ResponseEntity(data, defaultedPageHeaders(effectivePage, data.size), HttpStatus.OK)
         )
@@ -323,7 +322,7 @@ class SpectrumRestController extends LazyLogging {
   @Async
   @ResponseBody
   final def searchCount: Future[Long] = {
-    new AsyncResult[Long](spectrumPersistenceService.count())
+    new AsyncResult[Long](spectrumPersistenceService.cachedCount())
   }
 
   /**

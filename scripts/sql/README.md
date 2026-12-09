@@ -16,6 +16,7 @@ MoNA DB Indexes come from two places:
 |---|---|
 | `000_metadata_btree_indexes.sql` | Partial b-trees on `metadata`: `(name, value)` for combined name/value filters, `(value)` for classification lookups |
 | `001_trgm_search_indexes.sql` | `pg_trgm` plus GIN trigram indexes for the quick search box (`/rest/spectra/keyword`) and partial SPLASH searches |
+| `003_lookup_indexes.sql` | b-trees on `compound(inchi_key)`, `splash(splash)`, `name(name)` and (optional, commented out) hash index on compound `metadata(value)`, for the `/rest/spectra/search` lookups; built non-concurrently with `lock_timeout` |
 | `002_extended_statistics.sql` | Multi column statistics on `metadata(name, value)`, fixing bad nested loop plans |
 
 ## Applying
@@ -40,7 +41,7 @@ Only `001` is slow; the GIN index on `metadata.value` takes minutes to tens of m
 ```sql
 SELECT indexname FROM pg_indexes WHERE indexname IN ('metadata_name_value_idx',
   'metadata_classification_value_idx', 'metadata_value_trgm_idx', 'name_name_trgm_idx',
-  'splash_splash_trgm_idx');                              -- expect all 5
+  'splash_splash_trgm_idx', 'compound_inchi_key_btree_idx', 'splash_splash_idx', 'name_name_idx');  -- expect all 8
 SELECT stxname FROM pg_statistic_ext;                     -- expect metadata_name_value_stats
 SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;   -- expect nothing
 ```
