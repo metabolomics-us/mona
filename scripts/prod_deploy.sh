@@ -21,12 +21,20 @@
 # Options:
 #   --dry-run, -d         Show the build command and run prod_pull_restart_images.sh --dry-run on gose, which checks ssh,
 #                         the env file and the compose file without pulling or restarting anything
+#   --build-only, -b      Run step 1 exactly as a deploy would and check every image was built, then stop.
+#                         Local :<sha> images only, no :prod tag, no ECR login, no ssh, no confirmation
 #   --rollback, -r SHA    Skip the build, point :prod back at the existing :SHA images and deploy them
 #   --yes, -y             Skip the confirmation prompt (required when there is no terminal)
 #   --clean, -c           Run mvn clean before install (forces a full recompile)
 #
+# Environment:
+#   MONA_JAVA_HOME        JDK 17 to build with (default /usr/lib/jvm/java-1.17.0-openjdk-amd64)
+#   MAVEN_SETTINGS        Maven settings file (default ops/ci/maven-settings.xml, empty for ~/.m2/settings.xml)
+#   GOSE_HOST, GOSE_REPO_DIR  ssh destination for gose and the mona checkout path there
+#
 # Examples:
 #   ./prod_deploy.sh --dry-run
+#   ./prod_deploy.sh --build-only
 #   ./prod_deploy.sh
 #   ./prod_deploy.sh --rollback 1a2b3c4d5e6f
 #   ./prod_deploy.sh proxy
@@ -68,6 +76,7 @@ step() {
 # ─── Arguments ────────────────────────────────────────────────────────────────
 
 DRY_RUN=false
+BUILD_ONLY=false
 ASSUME_YES=false
 ROLLBACK_SHA=""
 CLEAN=false
@@ -77,6 +86,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run|-d)
       DRY_RUN=true
+      shift
+      ;;
+    --build-only|-b)
+      BUILD_ONLY=true
       shift
       ;;
     --yes|-y)
@@ -107,6 +120,8 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$BUILD_ONLY" == true && -n "$ROLLBACK_SHA" ]] && die "--build-only and --rollback cannot be combined, a rollback does not build"
+
 ALL_SERVICES=()
 mapfile -t ALL_SERVICES < <(printf '%s\n' "${!IMAGE_NAMES[@]}" | sort)
 
@@ -136,9 +151,9 @@ if [[ "$PARTIAL" == true ]]; then
 fi
 if [[ -z "$ROLLBACK_SHA" ]]; then
   # The image tag must describe exactly what was built, so a real deploy refuses uncommitted changes to
-  # tracked files. A dry run only warns, so a deploy can be previewed before committing
+  # tracked files. A dry run or build-only run only warns, since neither publishes the tag
   if ! git -C "$REPO_ROOT" diff --quiet HEAD --; then
-    [[ "$DRY_RUN" == true ]] || die "working tree has uncommitted changes. Commit or stash them so the :<sha> tag matches the deployed code"
+    [[ "$DRY_RUN" == true || "$BUILD_ONLY" == true ]] || die "working tree has uncommitted changes. Commit or stash them so the :<sha> tag matches the deployed code"
     WARNINGS+=("working tree has uncommitted changes, a real deploy would refuse to run")
   fi
   [[ "$BRANCH" == "master" ]] || WARNINGS+=("current branch is '$BRANCH', not master")
@@ -185,10 +200,14 @@ else
 fi
 if [[ -n "$ROLLBACK_SHA" ]]; then
   echo "  mode:     rollback, :prod moves back to the existing :$TAG images (no build)"
+elif [[ "$BUILD_ONLY" == true ]]; then
+  echo "  mode:     build only $TAG ($BRANCH), local images, nothing pushed or deployed"
 else
   echo "  mode:     build $TAG ($BRANCH), push :$TAG and :prod"
 fi
-echo "  target:   $GOSE_HOST:$GOSE_REPO_DIR"
+if [[ "$BUILD_ONLY" != true ]]; then
+  echo "  target:   $GOSE_HOST:$GOSE_REPO_DIR"
+fi
 for warning in "${WARNINGS[@]}"; do
   echo "  WARNING:  $warning"
 done
@@ -198,6 +217,7 @@ if [[ "$DRY_RUN" == true ]]; then
     step "Build plan (all modules, one Maven run)"
     echo "  $(printf '%q ' "${MVN_CMD[@]}")"
   fi
+  [[ "$BUILD_ONLY" == true ]] && exit 0
   step "Push plan"
   for svc in "${SERVICES[@]}"; do
     if [[ -n "$ROLLBACK_SHA" ]]; then
@@ -211,7 +231,8 @@ if [[ "$DRY_RUN" == true ]]; then
   exit 0
 fi
 
-if [[ "$ASSUME_YES" != true ]]; then
+# Build-only touches nothing shared, so it needs no confirmation
+if [[ "$ASSUME_YES" != true && "$BUILD_ONLY" != true ]]; then
   [[ -t 0 ]] || die "no terminal to confirm on, pass --yes to deploy non-interactively"
   echo ""
   read -rp "Build, push :prod and restart these services in PRODUCTION? [y/N] " confirm
@@ -226,11 +247,21 @@ if [[ -z "$ROLLBACK_SHA" ]]; then
   step "Building all modules at $TAG"
   "${MVN_CMD[@]}" || die "Maven build failed, nothing has been pushed"
 
-  # Every deployed service (all of them unless services were named) moves to :prod. With named services,
-  # the other freshly built :<sha> images stay local
   for svc in "${SERVICES[@]}"; do
     docker image inspect "${IMAGE_NAMES[$svc]}:$TAG" >/dev/null 2>&1 \
       || die "image ${IMAGE_NAMES[$svc]}:$TAG was not built, nothing has been pushed"
+  done
+
+  if [[ "$BUILD_ONLY" == true ]]; then
+    echo ""
+    echo "Built ${SERVICES[*]} at :$TAG in $(( (SECONDS - start) / 60 ))m $(( (SECONDS - start) % 60 ))s"
+    echo "Local images only, nothing was pushed or deployed. Remove them with: docker images | grep $TAG"
+    exit 0
+  fi
+
+  # Every deployed service (all of them unless services were named) moves to :prod. With named services,
+  # the other freshly built :<sha> images stay local
+  for svc in "${SERVICES[@]}"; do
     docker tag "${IMAGE_NAMES[$svc]}:$TAG" "${IMAGE_NAMES[$svc]}:prod"
   done
 fi
