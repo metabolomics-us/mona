@@ -2,7 +2,7 @@
 # Rebuild and redeploy one or more MoNA services locally
 #
 # Usage:
-#   ./build_and_deploy.sh <service> [service2 ...]
+#   ./dev_redeploy.sh <service> [service2 ...]
 #
 # Services:
 #   persistence     backend/core/rest/persistence-server
@@ -26,11 +26,11 @@
 #   --no-deploy, -nd  Build (and tag) images but skip redeploying containers
 #
 # Examples:
-#   ./build_and_deploy.sh persistence
-#   ./build_and_deploy.sh persistence auth
-#   ./build_and_deploy.sh --dry-run persistence auth
-#   ./build_and_deploy.sh --tag prod,local persistence
-#   ./build_and_deploy.sh --no-deploy persistence
+#   ./dev_redeploy.sh persistence
+#   ./dev_redeploy.sh persistence auth
+#   ./dev_redeploy.sh --dry-run persistence auth
+#   ./dev_redeploy.sh --tag prod,local persistence
+#   ./dev_redeploy.sh --no-deploy persistence
 
 set -euo pipefail
 

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Pull and restart MoNA services in the production compose stack
 #
-# Runs ON gose, from the mona checkout there. deploy_prod.sh calls it over ssh after pushing images.
+# Runs ON gose, from the mona checkout there. prod_deploy.sh calls it over ssh after pushing images.
 #
 # Usage:
-#   gose_deploy.sh [--dry-run] <service> [service2 ...]
-#   gose_deploy.sh [--dry-run] all
+#   prod_pull_restart_images.sh [--dry-run] <service> [service2 ...]
+#   prod_pull_restart_images.sh [--dry-run] all
 #
-# Services use the same keys as build_and_deploy.sh (persistence, curation-runner, ...), see services.sh
+# Services use the same keys as dev_redeploy.sh (persistence, curation-runner, ...), see services.sh
 #
 # Options:
 #   --dry-run, -d   Validate the env file and compose file and print the commands, without pulling or
@@ -39,11 +39,11 @@ die() {
 args=("$@")
 
 # Forced-command ssh login: take the requested words from SSH_ORIGINAL_COMMAND. The client sends the
-# script path first (deploy_prod.sh does), so drop it. Words are split on whitespace only, never globbed,
+# script path first (prod_deploy.sh does), so drop it. Words are split on whitespace only, never globbed,
 # and every one is checked against services.sh below
 if [[ ${#args[@]} -eq 0 && -n "${SSH_ORIGINAL_COMMAND:-}" ]]; then
   read -ra args <<< "$SSH_ORIGINAL_COMMAND"
-  if [[ ${#args[@]} -gt 0 && "${args[0]}" == *gose_deploy.sh ]]; then
+  if [[ ${#args[@]} -gt 0 && "${args[0]}" == *prod_pull_restart_images.sh ]]; then
     args=("${args[@]:1}")
   fi
 fi

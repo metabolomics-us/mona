@@ -1,5 +1,5 @@
 # Shared service maps for the MoNA build and deploy scripts
-# Sourced by build_and_deploy.sh, deploy_prod.sh and gose_deploy.sh, so every script agrees on
+# Sourced by dev_redeploy.sh, prod_deploy.sh and prod_pull_restart_images.sh, so every script agrees on
 # which service keys exist and what their module, image and compose names are
 
 # Maven module paths, relative to backend/

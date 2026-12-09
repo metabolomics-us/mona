@@ -2,8 +2,8 @@
 # Build, push and deploy MoNA services to production on gose
 #
 # Usage:
-#   ./deploy_prod.sh [options]                          deploy ALL services at the current commit (default)
-#   ./deploy_prod.sh [options] <service> [service2 ...]  deploy only these (targeted restart, see below)
+#   ./prod_deploy.sh [options]                          deploy ALL services at the current commit (default)
+#   ./prod_deploy.sh [options] <service> [service2 ...]  deploy only these (targeted restart, see below)
 #
 # Services use the keys from services.sh (persistence, proxy, curation-runner, ...)
 #
@@ -16,20 +16,20 @@
 #               :<sha>. Every module is compiled once from this commit, so a core change can never ship
 #               as a stale jar from ~/.m2
 #   2. push     push :<sha> for every deployed service first, then move :prod
-#   3. deploy   ssh to gose and run scripts/gose_deploy.sh there with the same services
+#   3. deploy   ssh to gose and run scripts/prod_pull_restart_images.sh there with the same services
 #
 # Options:
-#   --dry-run, -d         Show the build command and run gose_deploy.sh --dry-run on gose, which checks ssh,
+#   --dry-run, -d         Show the build command and run prod_pull_restart_images.sh --dry-run on gose, which checks ssh,
 #                         the env file and the compose file without pulling or restarting anything
 #   --rollback, -r SHA    Skip the build, point :prod back at the existing :SHA images and deploy them
 #   --yes, -y             Skip the confirmation prompt (required when there is no terminal)
 #   --clean, -c           Run mvn clean before install (forces a full recompile)
 #
 # Examples:
-#   ./deploy_prod.sh --dry-run
-#   ./deploy_prod.sh
-#   ./deploy_prod.sh --rollback 1a2b3c4d5e6f
-#   ./deploy_prod.sh proxy
+#   ./prod_deploy.sh --dry-run
+#   ./prod_deploy.sh
+#   ./prod_deploy.sh --rollback 1a2b3c4d5e6f
+#   ./prod_deploy.sh proxy
 
 set -euo pipefail
 
@@ -167,7 +167,7 @@ fi
 
 MVN_CMD=(mvn "${MVN_SETTINGS_ARGS[@]}" "${MVN_GOALS[@]}" -P "$MVN_PROFILES" -DskipTests -Ddocker.tag="$TAG" -pl "$ALL_MODULES" -am -f "$REPO_ROOT/backend/pom.xml")
 
-REMOTE_SCRIPT="$GOSE_REPO_DIR/scripts/gose_deploy.sh"
+REMOTE_SCRIPT="$GOSE_REPO_DIR/scripts/prod_pull_restart_images.sh"
 
 remote_deploy() {
   # Service keys are validated against services.sh above, only the path needs quoting
