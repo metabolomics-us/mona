@@ -184,7 +184,24 @@ Ensure you have logged in to the AWS CLI before pushing to ECR.
 
 MoNA's production instance is hosted on the Gose server using Docker Compose. Ask a team member for access to Gose.
 
-There is a maintenance mode available that can be triggered manually via `./scripts/maintenance.sh`. Maintenance mode is enabled automatically by the nginx container when the proxy service is unreachable.
+There is a maintenance mode available that can be triggered manually via `./scripts/maintenance_mode.sh on|off|status` (run on Gose). Maintenance mode is enabled automatically by the nginx container when the proxy service is unreachable.
+
+### Deploying with `deploy_prod.sh`
+
+`./scripts/deploy_prod.sh` builds every module from your committed `HEAD` in one Maven run, pushes all 12 service images as `:<commit sha>` and `:prod`, then SSHs to Gose and runs `scripts/gose_deploy.sh`, which pulls and restarts them with `up -d --no-deps`. Postgres, RabbitMQ and nginx keep running, unlike a full `down`/`up`.
+
+```bash
+./scripts/deploy_prod.sh --dry-run          # build plan + read-only check of Gose (ssh, env file, compose file)
+./scripts/deploy_prod.sh                    # build, push, restart all services at this commit
+./scripts/deploy_prod.sh --rollback <sha>   # point :prod back at an earlier deploy's images
+./scripts/deploy_prod.sh proxy              # partial deploy, only for self-contained changes (warns)
+```
+
+All services ship at the same commit by default because they share `core/domain` and the RabbitMQ event formats, so a partial deploy can leave prod running two versions of the same message. Name services only for a change known to be self-contained, such as a frontend-only fix in `proxy`.
+
+It refuses to run with uncommitted changes (a dry run only warns), warns when `HEAD` is not on `origin/master`, and asks for confirmation (`--yes` skips it). Service names are the same keys `build_and_deploy.sh` uses.
+
+### Deploying manually
 
 Ensure your AWS credentials and GitHub PAT are set up on Gose before proceeding (details on YouTrack).
 
