@@ -252,7 +252,7 @@ class SpectrumPersistenceService extends LazyLogging {
     if (query != null && query.nonEmpty) {
       val spec: Specification[Spectrum] = new FilterSpecification[Spectrum](query)
       val predicate = spec.toPredicate(root, cq, cb)
-      if (predicate != null) cq.where(predicate)
+      if (predicate != null) cq.where(Seq(predicate): _*) // varargs: CriteriaQuery.where is overloaded (Predicate* vs Expression[Boolean])
     }
 
     cq.orderBy(if (ascending) cb.asc(root.get[String]("id")) else cb.desc(root.get[String]("id")))
