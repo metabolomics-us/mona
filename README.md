@@ -12,8 +12,7 @@ The MoNA website can be found at https://mona.fiehnlab.ucdavis.edu/ or https://m
 4. [Running Tests](#running-tests)
 5. [Building Docker Images](#building-docker-images)
 6. [Production Deployment](#production-deployment)
-7. [Deploying to Gose Repository](#deploying-to-gose-repository)
-8. [Development Notes](#development-notes)
+7. [Development Notes](#development-notes)
 
 ---
 
@@ -199,16 +198,6 @@ There is a maintenance mode available that can be triggered manually via `./scri
 All services ship at the same commit by default because they share `core/domain` and the RabbitMQ event formats, so a partial deploy can leave prod running two versions of the same message. Name services only for a change known to be self-contained, such as a frontend-only fix in `proxy`.
 
 It refuses to run with uncommitted changes (a dry run only warns), warns when `HEAD` is not on `origin/master`, and asks for confirmation (`--yes` skips it). Service names are the same keys `build_and_deploy.sh` uses.
-
----
-
-## Deploying to Gose Repository
-
-This deploys compiled JARs to the internal Nexus/Maven repository
-
-**Maven profiles required:** `nexus`, `scala`, `scala-test`
-
-Ensure you have the proper `settings.xml` stored at `~/.m2/` or selected in IntelliJ, then run `mvn clean deploy` on each service.
 
 ---
 
