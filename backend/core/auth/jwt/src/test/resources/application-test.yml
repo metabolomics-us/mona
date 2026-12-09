@@ -16,3 +16,8 @@ spring:
     url: jdbc:postgresql://localhost:5432/mona-test
     username: mona
     password: asdf
+
+# disable the unfiltered count cache so tests see exact, immediate counts
+mona:
+  spectra:
+    count-cache-seconds: 0

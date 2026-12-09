@@ -6,6 +6,12 @@ spring:
   main:
     allow-circular-references: true
     allow-bean-definition-overriding: true
+  jpa:
+    properties:
+      hibernate:
+        # batch the per-row loads of the EAGER one-to-ones (score/splash/submitter/library) and lazy
+        # collections into IN (...) queries instead of one select per row. Fetching semantics unchanged
+        default_batch_fetch_size: 50
   profiles:
     include:
       - mona.persistence

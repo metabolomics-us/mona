@@ -5,7 +5,7 @@ import com.typesafe.scalalogging.LazyLogging
 import edu.ucdavis.fiehnlab.mona.backend.core.domain.{DeletionJob, Spectrum}
 import edu.ucdavis.fiehnlab.mona.backend.core.domain.event.{Event, EventScheduler}
 import edu.ucdavis.fiehnlab.mona.backend.core.domain.util.DynamicIterable
-import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.beans.factory.annotation.{Autowired, Value}
 import edu.ucdavis.fiehnlab.mona.backend.core.persistence.postgresql.repository.{DeletionJobRepository, SpectrumRepository}
 import com.turkraft.springfilter.boot.FilterSpecification
 import org.springframework.context.annotation.Profile
@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import javax.persistence.EntityManager
 import java.lang
 import java.util.{Date, List}
+import java.util.concurrent.atomic.AtomicReference
 import scala.jdk.CollectionConverters._
 
 @Service
@@ -231,6 +232,61 @@ class SpectrumPersistenceService extends LazyLogging {
    * @return
    */
   def findAll(query: String, pageable: Pageable): Page[Spectrum] = findDataForQuery(query, pageable)
+
+  /**
+   * Fetches one window (offset = page * size, limit = size) of spectra WITHOUT running the
+   * count(*) query that a Spring Data Page implies. Callers that only need the content (the public
+   * search and list endpoints) should use this instead of findAll(..., Pageable)
+   *
+   * @param query     a filter query, or null/empty for all spectra
+   * @param page      zero based page number
+   * @param size      page size
+   * @param ascending true for id ascending (list), false for id descending (search)
+   */
+  def findSlice(query: String, page: Int, size: Int, ascending: Boolean): java.util.List[Spectrum] = {
+    val cb = entityManager.getCriteriaBuilder
+    val cq = cb.createQuery(classOf[Spectrum])
+    val root = cq.from(classOf[Spectrum])
+    cq.select(root)
+
+    if (query != null && query.nonEmpty) {
+      val spec: Specification[Spectrum] = new FilterSpecification[Spectrum](query)
+      val predicate = spec.toPredicate(root, cq, cb)
+      if (predicate != null) cq.where(predicate)
+    }
+
+    cq.orderBy(if (ascending) cb.asc(root.get[String]("id")) else cb.desc(root.get[String]("id")))
+
+    entityManager.createQuery(cq)
+      .setFirstResult(Math.multiplyExact(page, size))
+      .setMaxResults(size)
+      .getResultList
+  }
+
+  // TTL cache for the unfiltered total, so /count and /search/count without a query do not run a
+  // full count(*) over millions of rows on every call. Exact value, at most this many seconds stale
+  @Value("${mona.spectra.count-cache-seconds:60}")
+  var countCacheSeconds: Long = 60
+
+  private case class CachedCount(value: Long, loadedAtMillis: Long)
+
+  private val cachedCountRef = new AtomicReference[CachedCount](null)
+
+  /**
+   * total number of spectra, served from a short TTL cache (see countCacheSeconds, 0 disables it)
+   */
+  def cachedCount(): Long = {
+    val now = System.currentTimeMillis()
+    val current = cachedCountRef.get()
+
+    if (current != null && now - current.loadedAtMillis < countCacheSeconds * 1000) {
+      current.value
+    } else {
+      val fresh = CachedCount(count(), now)
+      cachedCountRef.set(fresh)
+      fresh.value
+    }
+  }
 
   /**
    * case insensitive contains search over metadata values and compound names, backed by trigram
