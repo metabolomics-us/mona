@@ -31,6 +31,7 @@
 #   MONA_JAVA_HOME        JDK 17 to build with (default /usr/lib/jvm/java-1.17.0-openjdk-amd64)
 #   MAVEN_SETTINGS        Maven settings file (default ops/ci/maven-settings.xml, empty for ~/.m2/settings.xml)
 #   GOSE_HOST, GOSE_REPO_DIR  ssh destination for gose and the mona checkout path there
+#   GOSE_SSH_CONFIG       Optional ssh config file (ssh -F) instead of ~/.ssh/config, used by CI
 #
 # Examples:
 #   ./prod_deploy.sh --dry-run
@@ -187,7 +188,9 @@ REMOTE_SCRIPT="$GOSE_REPO_DIR/scripts/prod_pull_restart_images.sh"
 
 remote_deploy() {
   # Service keys are validated against services.sh above, only the path needs quoting
-  ssh "$GOSE_HOST" "$(printf '%q' "$REMOTE_SCRIPT") $* ${SERVICES[*]}"
+  local ssh_args=()
+  [[ -n "${GOSE_SSH_CONFIG:-}" ]] && ssh_args=(-F "$GOSE_SSH_CONFIG")
+  ssh "${ssh_args[@]}" "$GOSE_HOST" "$(printf '%q' "$REMOTE_SCRIPT") $* ${SERVICES[*]}"
 }
 
 # ─── Plan and confirmation ────────────────────────────────────────────────────
