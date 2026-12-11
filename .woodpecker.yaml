@@ -4,14 +4,17 @@
 # as mona-deploy, whose key is locked to scripts/prod_pull_restart_images.sh (pull + up -d --no-deps)
 # See .claude/deployment.md for the design
 #
-# Deploys on every push to master, unless the commit message contains "nobuild".
+# Deploys on every push to master, unless the commit message contains "nobuild" or "nodeploy"
+#
+# Manual runs work on any branch. Set the variable DEPLOY_MODE in the "Run pipeline" dialog to
+# build-only, dry-run or test (both) to check CI without touching prod. Without it a manual run deploys,
+# which ops/ci/woodpecker-deploy.sh only allows on master
 
 when:
   - event: push
     branch: master
-    evaluate: 'not (lower(CI_COMMIT_MESSAGE) contains "nobuild")'
+    evaluate: 'not (lower(CI_COMMIT_MESSAGE) contains "nobuild" or lower(CI_COMMIT_MESSAGE) contains "nodeploy")'
   - event: manual
-    branch: master
 
 labels:
   backend: docker
