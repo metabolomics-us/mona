@@ -1,43 +1,40 @@
-# Woodpecker CI (ci.metabolomics.us) -- default pipeline for mona.
+# Woodpecker CI (ci.metabolomics.us): deploy MoNA to production on gose
 #
-# Runs on hive's dynamic Slurm agents (labels: cluster: hive). The agent
-# runs the whole workflow inside the CI Apptainer image, so 'image:' names
-# an EXECUTABLE in that image, not a container to pull: 'bash' is the
-# agent's own shell. There is no docker, no apt and no sudo; whatever a
-# step needs is already in the image or is fetched by the step.
+# Builds all 12 service images from this commit, pushes :<sha> and :prod to ECR Public, then ssh's to gose
+# as mona-deploy, whose key is locked to scripts/prod_pull_restart_images.sh (pull + up -d --no-deps)
+# See .claude/deployment.md for the design
 #
-# The clone plugin fails invisibly on this backend (plugins produce no step
-# logs), so skip_clone + a plain git checkout, with the forge credential
-# staged by the agent at /etc/woodpecker-git-credentials.
-#
-# This is the standard harness: it proves the repo builds in CI and gives
-# every push a status. Replace the 'gate' step's commands with real checks
-# when the repo has them -- house pattern: a script under ops/ci/ that a
-# step calls, so a check changes in the same commit as the code it covers.
-when:
-  - event: [push, pull_request, manual]
+# Deploys on every push to master, unless the commit message contains "nobuild".
 
-skip_clone: true
+when:
+  - event: push
+    branch: master
+    evaluate: 'not (lower(CI_COMMIT_MESSAGE) contains "nobuild")'
+  - event: manual
+    branch: master
 
 labels:
-  cluster: hive
+  backend: docker
+  cpus: "8"
+  mem: "16G"
+
+concurrency:
+  limit: 1
+  group: mona-production
 
 steps:
-  - name: checkout
-    image: bash
+  - name: deploy
+    image: maven:3.8-eclipse-temurin-17
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      MONA_JAVA_HOME: /opt/java/openjdk
+      GOSE_DEPLOY_KEY:
+        from_secret: ssh_gose_deploy_key
+      AWS_ACCESS_KEY_ID:
+        from_secret: aws_access_key_id
+      AWS_SECRET_ACCESS_KEY:
+        from_secret: aws_secret_access_key
     commands:
-      - 'set -eu'
-      - 'test -r /etc/woodpecker-git-credentials || { echo "the job staged no forge credential" >&2; exit 1; }'
-      - 'git init -q -b "${CI_COMMIT_BRANCH:-master}" .'
-      - 'git remote add origin "https://github.com/${CI_REPO}.git"'
-      - 'git fetch --no-tags --depth=1 origin "${CI_COMMIT_SHA}"'
-      - 'git checkout -q FETCH_HEAD'
-      - 'git --no-pager log --oneline -1'
-
-  - name: gate
-    image: bash
-    commands:
-      - 'set -eu'
-      - 'echo "repo: ${CI_REPO} @ ${CI_COMMIT_SHA} (branch ${CI_COMMIT_BRANCH:-master})"'
-      - 'test -n "$(git ls-files)" || { echo "repo has no tracked files" >&2; exit 1; }'
-      - 'echo "tracked files: $(git ls-files | wc -l)"'
+      - bash ops/ci/install-deploy-tools.sh
+      - bash ops/ci/woodpecker-deploy.sh
