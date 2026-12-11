@@ -21,6 +21,8 @@ skip_clone: true
 
 labels:
   cluster: hive
+  cpus: "2"
+  mem: "2G"
 
 steps:
   - name: checkout
