@@ -22,11 +22,14 @@ labels:
   mem: "16G"
 
 # A full clone instead of partial, since a partial clone fails the maven builds
+# No LFS: the only LFS files are domain test data the build skips. Fetched, they show as modified in the
+# step image, which has no git-lfs, and a real deploy refuses a modified tree
 clone:
   - name: clone
     image: woodpeckerci/plugin-git
     settings:
       partial: false
+      lfs: false
 
 concurrency:
   limit: 1
