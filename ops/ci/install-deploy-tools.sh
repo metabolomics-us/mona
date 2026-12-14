@@ -19,16 +19,20 @@ if [[ ${#need_apt[@]} -gt 0 ]]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ca-certificates "${need_apt[@]}" >/dev/null
 fi
 
+# Retries ride out a flaky network, a blocked host still fails after the last attempt
+CURL=(curl -fsSL --retry 3 --retry-delay 5 --retry-all-errors --connect-timeout 20)
+
 if ! command -v docker >/dev/null; then
   echo "Installing docker CLI $DOCKER_CLI_VERSION"
-  curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
+  "${CURL[@]}" "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
     | tar -xz -C /usr/local/bin --strip-components=1 docker/docker
 fi
 
+# Installed in every mode, so a test run also proves the download works for a real deploy
 if ! command -v aws >/dev/null; then
   echo "Installing AWS CLI v2"
   tmp="$(mktemp -d)"
-  curl -fsSLo "$tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip"
+  "${CURL[@]}" -o "$tmp/awscli.zip" "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip"
   unzip -q "$tmp/awscli.zip" -d "$tmp"
   "$tmp/aws/install" >/dev/null
   rm -rf "$tmp"
