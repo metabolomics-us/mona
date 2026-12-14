@@ -21,6 +21,13 @@ labels:
   cpus: "8"
   mem: "16G"
 
+# A full clone instead of partial, since a partial clone fails the maven builds
+clone:
+  - name: clone
+    image: woodpeckerci/plugin-git
+    settings:
+      partial: false
+
 concurrency:
   limit: 1
   group: mona-production
