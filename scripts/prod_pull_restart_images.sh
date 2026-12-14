@@ -89,7 +89,7 @@ done
 
 perms="$(stat -c '%a' "$ENV_FILE")"
 if [[ "${perms: -1}" != "0" ]]; then
-  echo "WARNING: $ENV_FILE is readable by other users (mode $perms), consider chmod 600" >&2
+  echo "WARNING: $ENV_FILE is readable by other users (mode $perms), consider chmod 640 (owner plus the mona-deploy group)" >&2
 fi
 
 # Run compose with the interpolated variables stripped from the environment, so only ENV_FILE supplies them

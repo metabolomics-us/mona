@@ -190,6 +190,7 @@ There is a maintenance mode available that can be triggered manually via `./scri
 
 ```bash
 ./scripts/prod_deploy.sh --dry-run          # build plan + read-only check of Gose (ssh, env file, compose file)
+./scripts/prod_deploy.sh --build-only       # the deploy's exact build, local images only, nothing pushed or deployed
 ./scripts/prod_deploy.sh                    # build, push, restart all services at this commit
 ./scripts/prod_deploy.sh --rollback <sha>   # point :prod back at an earlier deploy's images
 ./scripts/prod_deploy.sh proxy              # partial deploy, only for self-contained changes (warns)
