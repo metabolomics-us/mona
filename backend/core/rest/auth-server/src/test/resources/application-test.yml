@@ -34,3 +34,8 @@ security:
   user:
     name: admin
     password: secret
+
+# disable the unfiltered count cache so tests see exact, immediate counts
+mona:
+  spectra:
+    count-cache-seconds: 0
