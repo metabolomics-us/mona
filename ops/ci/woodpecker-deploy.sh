@@ -10,7 +10,7 @@
 #   deploy       (default) the real deploy. Refused on any branch but master, so branch code never ships
 #   build-only   prod_deploy.sh --build-only: all 12 images built on the agent, nothing pushed, no ssh
 #   dry-run      prod_deploy.sh --dry-run: ssh to gose with the CI key and run its read-only check
-#   test         build-only, then dry-run, in one run
+#   test         build-only, then dry-run, then a check that the agent can reach the AWS hosts a deploy uses
 #
 # Environment, from Woodpecker secrets:
 #   GOSE_DEPLOY_KEY        private half of the CI deploy key (needed by deploy, dry-run and test). On gose
@@ -70,6 +70,23 @@ for tool in ssh docker aws mvn git; do
   command -v "$tool" >/dev/null || die "'$tool' is not installed on this agent"
 done
 
+# Any HTTP answer proves the agent can open a connection
+check_aws_reachable() {
+  local host answer unreachable=()
+  echo "=== Checking the agent can reach the AWS hosts a deploy uses"
+  for host in api.ecr-public.us-east-1.amazonaws.com public.ecr.aws; do
+    if answer="$(curl -sS -o /dev/null --connect-timeout 15 --max-time 30 \
+        -w 'HTTP %{http_code} from %{remote_ip}' "https://$host/" 2>&1)"; then
+      echo "  $host reachable ($answer)"
+    else
+      echo "  $host UNREACHABLE: ${answer%%$'\n'HTTP*}"
+      unreachable+=("$host")
+    fi
+  done
+  [[ ${#unreachable[@]} -eq 0 ]] \
+    || die "unreachable from this agent: ${unreachable[*]}. A real deploy cannot log in to or push to ECR from here"
+}
+
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 umask 077
@@ -110,5 +127,6 @@ case "$DEPLOY_MODE" in
   test)
     "$DEPLOY_SCRIPT" --build-only
     "$DEPLOY_SCRIPT" --dry-run
+    check_aws_reachable
     ;;
 esac
