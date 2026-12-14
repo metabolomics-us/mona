@@ -20,7 +20,8 @@
 #
 # Options:
 #   --dry-run, -d         Show the build command and run prod_pull_restart_images.sh --dry-run on gose, which checks ssh,
-#                         the env file and the compose file without pulling or restarting anything
+#                         the env file and the compose file without pulling or restarting anything. Then log in to
+#                         ECR exactly as a deploy does, which proves the aws credentials and the connection
 #   --build-only, -b      Run step 1 exactly as a deploy would and check every image was built, then stop.
 #                         Local :<sha> images only, no :prod tag, no ECR login, no ssh, no confirmation
 #   --rollback, -r SHA    Skip the build, point :prod back at the existing :SHA images and deploy them
@@ -195,6 +196,22 @@ remote_deploy() {
   ssh "${ssh_args[@]}" "$GOSE_HOST" "$(printf '%q' "$REMOTE_SCRIPT") $* ${SERVICES[*]}"
 }
 
+# Logs docker in to ECR Public with the aws cli's credentials
+ecr_login() {
+  local attempt password api_host=api.ecr-public.us-east-1.amazonaws.com
+  for attempt in 1 2 3 4; do
+    if password="$(aws ecr-public get-login-password --region us-east-1)"; then
+      printf '%s' "$password" | docker login --username AWS --password-stdin public.ecr.aws/fiehnlab && return 0
+    fi
+    echo "  ECR login attempt $attempt of 4 failed" >&2
+    [[ $attempt -lt 4 ]] && sleep 15
+  done
+  # What this machine's resolver says, to tell a DNS problem from a blocked connection or a bad key
+  echo "  getent ahosts $api_host: $(getent ahosts "$api_host" | awk '{print $1}' | sort -u | paste -sd' ' || true)" >&2
+  echo "  nameservers: $(awk '/^nameserver/ {print $2}' /etc/resolv.conf | paste -sd' ')" >&2
+  return 1
+}
+
 # ─── Plan and confirmation ────────────────────────────────────────────────────
 
 echo "MoNA production deploy"
@@ -233,6 +250,8 @@ if [[ "$DRY_RUN" == true ]]; then
   done
   step "Checking gose (read only)"
   remote_deploy --dry-run
+  step "Checking the ECR login"
+  ecr_login || die "ECR login failed, a real deploy could not push from here"
   exit 0
 fi
 
@@ -245,6 +264,13 @@ if [[ "$ASSUME_YES" != true && "$BUILD_ONLY" != true ]]; then
 fi
 
 start=$SECONDS
+
+# Before the build, so a machine that cannot reach ECR fails in seconds instead of after a 20 minute
+# build. The ECR Public token lasts 12 hours, far longer than the build
+if [[ "$BUILD_ONLY" != true ]]; then
+  step "Logging in to public.ecr.aws/fiehnlab"
+  ecr_login || die "ECR login failed, nothing has been built or pushed"
+fi
 
 # ─── Build ────────────────────────────────────────────────────────────────────
 
@@ -272,11 +298,6 @@ if [[ -z "$ROLLBACK_SHA" ]]; then
 fi
 
 # ─── Push ─────────────────────────────────────────────────────────────────────
-
-step "Logging in to public.ecr.aws/fiehnlab"
-aws ecr-public get-login-password --region us-east-1 \
-  | docker login --username AWS --password-stdin public.ecr.aws/fiehnlab \
-  || die "ECR login failed, nothing has been pushed"
 
 if [[ -n "$ROLLBACK_SHA" ]]; then
   step "Pointing :prod at :$TAG"

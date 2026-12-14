@@ -10,7 +10,7 @@
 #   deploy       (default) the real deploy. Refused on any branch but master, so branch code never ships
 #   build-only   prod_deploy.sh --build-only: all 12 images built on the agent, nothing pushed, no ssh
 #   dry-run      prod_deploy.sh --dry-run: ssh to gose with the CI key and run its read-only check, then
-#                check the agent can reach the AWS hosts a deploy uses 
+#                log in to ECR with the CI keys exactly as a deploy does
 #   test         build-only, then dry-run
 #
 # Environment, from Woodpecker secrets:
@@ -18,7 +18,7 @@
 #                          its public half sits in the mona-deploy user's ~/.ssh/authorized_keys with
 #                          command="/home/jvogel/mona/scripts/prod_pull_restart_images.sh"
 #   AWS_ACCESS_KEY_ID      CI identity allowed to push the mona-* repositories in ECR Public, read by the
-#   AWS_SECRET_ACCESS_KEY  aws cli directly (needed by deploy only)
+#   AWS_SECRET_ACCESS_KEY  aws cli directly (needed by deploy, dry-run and test)
 # Optional:
 #   MONA_JAVA_HOME         JDK 17 on this agent, passed through to prod_deploy.sh
 #
@@ -51,7 +51,7 @@ case "$DEPLOY_MODE" in
     ;;
   dry-run|test)
     NEEDS_SSH=true
-    NEEDS_AWS=false
+    NEEDS_AWS=true
     ;;
   *)
     die "unknown DEPLOY_MODE '$DEPLOY_MODE' (deploy, build-only, dry-run or test)"
@@ -70,35 +70,6 @@ fi
 for tool in ssh docker aws mvn git; do
   command -v "$tool" >/dev/null || die "'$tool' is not installed on this agent"
 done
-
-# Any HTTP answer proves the agent can open a connection
-check_aws_reachable() {
-  local host answer attempt reached unreachable=()
-  echo "=== Checking the agent can reach the AWS hosts a deploy uses"
-  for host in api.ecr-public.us-east-1.amazonaws.com public.ecr.aws; do
-    reached=false
-    # A few attempts, so one dropped DNS answer does not fail the check
-    for attempt in 1 2 3; do
-      if answer="$(curl -sS -o /dev/null --connect-timeout 15 --max-time 30 \
-          -w 'HTTP %{http_code} from %{remote_ip}' "https://$host/" 2>&1)"; then
-        reached=true
-        break
-      fi
-      echo "  $host attempt $attempt failed: ${answer%%$'\n'HTTP*}"
-      [[ $attempt -lt 3 ]] && sleep 5
-    done
-    if [[ "$reached" == true ]]; then
-      echo "  $host reachable ($answer)"
-    else
-      # What this agent's resolver says, to tell a DNS problem from a blocked connection
-      echo "  $host UNREACHABLE. getent ahosts: $(getent ahosts "$host" | awk '{print $1}' | sort -u | paste -sd' ' || true)"
-      echo "  nameservers: $(awk '/^nameserver/ {print $2}' /etc/resolv.conf | paste -sd' ')"
-      unreachable+=("$host")
-    fi
-  done
-  [[ ${#unreachable[@]} -eq 0 ]] \
-    || die "unreachable from this agent: ${unreachable[*]}. A real deploy cannot log in to or push to ECR from here"
-}
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -136,13 +107,9 @@ echo "MoNA CI: mode $DEPLOY_MODE, branch $BRANCH, commit ${CI_COMMIT_SHA:-$(git 
 case "$DEPLOY_MODE" in
   deploy)     "$DEPLOY_SCRIPT" --yes ;;
   build-only) "$DEPLOY_SCRIPT" --build-only ;;
-  dry-run)
-    "$DEPLOY_SCRIPT" --dry-run
-    check_aws_reachable
-    ;;
+  dry-run)    "$DEPLOY_SCRIPT" --dry-run ;;
   test)
     "$DEPLOY_SCRIPT" --build-only
     "$DEPLOY_SCRIPT" --dry-run
-    check_aws_reachable
     ;;
 esac

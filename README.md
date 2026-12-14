@@ -189,7 +189,7 @@ There is a maintenance mode available that can be triggered manually via `./scri
 `./scripts/prod_deploy.sh` builds every module from your committed `HEAD` in one Maven run, pushes all 12 service images as `:<commit sha>` and `:prod`, then SSHs to Gose and runs `scripts/prod_pull_restart_images.sh`, which pulls and restarts them with `up -d --no-deps`. Postgres, RabbitMQ and nginx keep running, unlike a full `down`/`up`.
 
 ```bash
-./scripts/prod_deploy.sh --dry-run          # build plan + read-only check of Gose (ssh, env file, compose file)
+./scripts/prod_deploy.sh --dry-run          # build plan + read-only check of Gose (ssh, env file, compose file) + ECR login
 ./scripts/prod_deploy.sh --build-only       # the deploy's exact build, local images only, nothing pushed or deployed
 ./scripts/prod_deploy.sh                    # build, push, restart all services at this commit
 ./scripts/prod_deploy.sh --rollback <sha>   # point :prod back at an earlier deploy's images
