@@ -154,8 +154,10 @@ if [[ -z "$ROLLBACK_SHA" ]]; then
   # The image tag must describe exactly what was built, so a real deploy refuses uncommitted changes to
   # tracked files. A dry run or build-only run only warns, since neither publishes the tag
   if ! git -C "$REPO_ROOT" diff --quiet HEAD --; then
-    [[ "$DRY_RUN" == true || "$BUILD_ONLY" == true ]] || die "working tree has uncommitted changes. Commit or stash them so the :<sha> tag matches the deployed code"
-    WARNINGS+=("working tree has uncommitted changes, a real deploy would refuse to run")
+    # Named in the message, so a CI log shows which tracked files a build or checkout changed
+    dirty="$(git -C "$REPO_ROOT" diff --name-only HEAD -- | head -5 | paste -sd' ')"
+    [[ "$DRY_RUN" == true || "$BUILD_ONLY" == true ]] || die "working tree has uncommitted changes ($dirty). Commit or stash them so the :<sha> tag matches the deployed code"
+    WARNINGS+=("working tree has uncommitted changes ($dirty), a real deploy would refuse to run")
   fi
   [[ "$BRANCH" == "master" ]] || WARNINGS+=("current branch is '$BRANCH', not master")
   if ! git -C "$REPO_ROOT" merge-base --is-ancestor HEAD origin/master 2>/dev/null; then
