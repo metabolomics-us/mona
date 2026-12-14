@@ -72,14 +72,26 @@ done
 
 # Any HTTP answer proves the agent can open a connection
 check_aws_reachable() {
-  local host answer unreachable=()
+  local host answer attempt reached unreachable=()
   echo "=== Checking the agent can reach the AWS hosts a deploy uses"
   for host in api.ecr-public.us-east-1.amazonaws.com public.ecr.aws; do
-    if answer="$(curl -sS -o /dev/null --connect-timeout 15 --max-time 30 \
-        -w 'HTTP %{http_code} from %{remote_ip}' "https://$host/" 2>&1)"; then
+    reached=false
+    # A few attempts, so one dropped DNS answer does not fail the check
+    for attempt in 1 2 3; do
+      if answer="$(curl -sS -o /dev/null --connect-timeout 15 --max-time 30 \
+          -w 'HTTP %{http_code} from %{remote_ip}' "https://$host/" 2>&1)"; then
+        reached=true
+        break
+      fi
+      echo "  $host attempt $attempt failed: ${answer%%$'\n'HTTP*}"
+      [[ $attempt -lt 3 ]] && sleep 5
+    done
+    if [[ "$reached" == true ]]; then
       echo "  $host reachable ($answer)"
     else
-      echo "  $host UNREACHABLE: ${answer%%$'\n'HTTP*}"
+      # What this agent's resolver says, to tell a DNS problem from a blocked connection
+      echo "  $host UNREACHABLE. getent ahosts: $(getent ahosts "$host" | awk '{print $1}' | sort -u | paste -sd' ' || true)"
+      echo "  nameservers: $(awk '/^nameserver/ {print $2}' /etc/resolv.conf | paste -sd' ')"
       unreachable+=("$host")
     fi
   done
