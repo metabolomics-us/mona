@@ -9,8 +9,9 @@
 # a push to master leaves it unset:
 #   deploy       (default) the real deploy. Refused on any branch but master, so branch code never ships
 #   build-only   prod_deploy.sh --build-only: all 12 images built on the agent, nothing pushed, no ssh
-#   dry-run      prod_deploy.sh --dry-run: ssh to gose with the CI key and run its read-only check
-#   test         build-only, then dry-run, then a check that the agent can reach the AWS hosts a deploy uses
+#   dry-run      prod_deploy.sh --dry-run: ssh to gose with the CI key and run its read-only check, then
+#                check the agent can reach the AWS hosts a deploy uses 
+#   test         build-only, then dry-run
 #
 # Environment, from Woodpecker secrets:
 #   GOSE_DEPLOY_KEY        private half of the CI deploy key (needed by deploy, dry-run and test). On gose
@@ -135,7 +136,10 @@ echo "MoNA CI: mode $DEPLOY_MODE, branch $BRANCH, commit ${CI_COMMIT_SHA:-$(git 
 case "$DEPLOY_MODE" in
   deploy)     "$DEPLOY_SCRIPT" --yes ;;
   build-only) "$DEPLOY_SCRIPT" --build-only ;;
-  dry-run)    "$DEPLOY_SCRIPT" --dry-run ;;
+  dry-run)
+    "$DEPLOY_SCRIPT" --dry-run
+    check_aws_reachable
+    ;;
   test)
     "$DEPLOY_SCRIPT" --build-only
     "$DEPLOY_SCRIPT" --dry-run
