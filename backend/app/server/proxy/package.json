@@ -29,7 +29,7 @@
     "@fortawesome/free-solid-svg-icons": "^5.15.4",
     "@ng-bootstrap/ng-bootstrap": "^8.0.4",
     "@wcmc/ng-chemdoodle": "^0.1.1",
-    "@wcmc/ng-mass-spec-plotter": "^0.3.1",
+    "@wcmc/ng-mass-spec-plotter": "file:vendor/wcmc-ng-mass-spec-plotter-0.3.1-mona.tgz",
     "angular-cts-service": "git+https://github.com/metabolomics-us/angular-cts-service.git",
     "angular-massbank-parser": "git+https://github.com/metabolomics-us/angular-massbank-parser.git",
     "angular-masspec-plotter": "git+https://github.com/metabolomics-us/angular-masspec-plotter.git",
