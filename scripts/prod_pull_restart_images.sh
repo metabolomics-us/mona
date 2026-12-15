@@ -119,7 +119,16 @@ fi
 
 echo ""
 echo "=== Pulling images"
-"${COMPOSE[@]}" pull "${COMPOSE_SERVICES[@]}"
+# One service at a time, with retries. ECR Public allows an anonymous client about one image pull a
+# second, and compose pulling every service at once gets "toomanyrequests: Rate exceeded"
+for svc in "${COMPOSE_SERVICES[@]}"; do
+  for attempt in 1 2 3 4 5; do
+    "${COMPOSE[@]}" pull "$svc" && break
+    [[ $attempt -lt 5 ]] || die "pulling $svc failed after 5 attempts, nothing has been restarted"
+    echo "  pulling $svc failed (attempt $attempt of 5), retrying in $((attempt * 10))s" >&2
+    sleep $((attempt * 10))
+  done
+done
 
 echo ""
 echo "=== Restarting services (only containers whose image changed are recreated)"
