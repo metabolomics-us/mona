@@ -11,8 +11,9 @@ The MoNA website can be found at https://mona.fiehnlab.ucdavis.edu/ or https://m
 3. [Architecture & Services](#architecture--services)
 4. [Running Tests](#running-tests)
 5. [Building Docker Images](#building-docker-images)
-6. [Production Deployment](#production-deployment)
-7. [Development Notes](#development-notes)
+6. [Backups](#backups)
+7. [Production Deployment](#production-deployment)
+8. [Development Notes](#development-notes)
 
 ---
 
@@ -52,7 +53,7 @@ You'll need a `settings.xml` for your Maven User Settings File — this includes
 
 ## Starting Development
 
-There are four scripts in the `./scripts/` dir to easily get you started with development:
+There are three scripts in the `./scripts/` dir to easily get you started with development:
 
 **1. Start all necessary Docker microservices:**
 ```bash
@@ -66,7 +67,7 @@ There are four scripts in the `./scripts/` dir to easily get you started with de
 
 **3. Rebuild and redeploy microservices during dev:**
 ```bash
-./dev_deploy.sh   # see usage
+./dev_redeploy.sh   # see usage
 ```
 
 ### AWS CloudWatch logging
@@ -155,7 +156,7 @@ OR
 
 **Frontend tests:**
 
-1. cd into `./backend/app/server/proxy/src/main`
+1. cd into `./backend/app/server/proxy`
 2. nvm use 14.16.1
 3. ng test --watch=false --browsers=ChromeHeadless
 
@@ -165,13 +166,13 @@ OR
 
 **Maven profiles required:** `nexus`, `scala`, `docker`
 
-The following services can be built into Docker images: `discovery`, `bootstrap`, `webhooks-server`, `curation-scheduler`, `repository`, `persistence-server`, `auth-server`, `similarity`, `proxy`, `download-scheduler`, `curation-runner`, and `statistics-server`.
+The following services can be built into Docker images: `discovery`, `config`, `bootstrap`, `webhooks-server`, `curation-scheduler`, `persistence-server`, `auth-server`, `similarity`, `proxy`, `download-scheduler`, `curation-runner`, and `statistics-server`.
 
 Select the module to build using the folder dropdown in IntelliJ's Maven build wizard.
 
 | Command | What it does |
 |---|---|
-| `mvn clean install` | Builds a local Docker image tagged `test` (configurable via `<docker.tag>` in root `pom.xml`); also builds with `latest` and version tags |
+| `mvn clean install` | Builds a local Docker image tagged `test` (configurable via `<docker.tag>` in root `pom.xml`, or `-Ddocker.tag=<tag>`) |
 | `docker push <image_name>:<tag>` | Pushes a single image to ECR |
 
 Ensure you have logged in to the AWS CLI before pushing to ECR.
@@ -199,6 +200,21 @@ There is a maintenance mode available that can be triggered manually via `./scri
 All services ship at the same commit by default because they share `core/domain` and the RabbitMQ event formats, so a partial deploy can leave prod running two versions of the same message. Name services only for a change known to be self-contained, such as a frontend-only fix in `proxy`.
 
 It refuses to run with uncommitted changes (a dry run only warns), warns when `HEAD` is not on `origin/master`, and asks for confirmation (`--yes` skips it). Service names are the same keys `dev_redeploy.sh` uses.
+
+### Automatic deploys (Woodpecker CI)
+
+Every push to master deploys to production: the Woodpecker workflow (`.woodpecker.yaml`, at ci.metabolomics.us) runs `prod_deploy.sh --yes` on a CI agent. To push to master without deploying, put `nodeploy` or `nobuild` in the commit message, including merge commits.
+
+A manual run ("Run pipeline" in Woodpecker) works on any branch. Set the variable `DEPLOY_MODE` to check CI without touching production:
+
+| `DEPLOY_MODE` | What it does |
+|---|---|
+| unset or `deploy` | The real deploy. Refused on any branch but master |
+| `build-only` | Builds all 12 images on the agent, nothing pushed, no ssh |
+| `dry-run` | Read-only check of Gose over ssh, then the ECR login with the CI keys |
+| `test` | `build-only`, then `dry-run` |
+
+**Gose runs its own checkout.** A deploy only pushes images. The pull and restart run from the mona checkout on Gose (`/home/jvogel/mona`), using its copies of `scripts/prod_pull_restart_images.sh`, `scripts/services.sh` and `backend/docker-compose-prod.yml`. After a change to any of those reaches master, run `git pull` in that checkout on Gose before the next deploy, or the old versions are used.
 
 ---
 
